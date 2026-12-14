@@ -1,0 +1,358 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{url}
+\sisetup{detect-all, per-mode=symbol}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Varunetra: A Microcontroller-Based Software-Defined Sonar Pulse Generator Toward Adaptive AUV Payloads}
+
+% ---------------------------------------------------------------
+% TODO: replace with the real author names, department, institute,
+% city, country and e-mail addresses. Add or remove blocks as needed.
+% ---------------------------------------------------------------
+\author{
+\IEEEauthorblockN{Author One}
+\IEEEauthorblockA{\textit{Dept. of Electronics and Communication Engg.} \\
+\textit{Institute Name}\\
+City, India \\
+author1@example.edu}
+\and
+\IEEEauthorblockN{Author Two}
+\IEEEauthorblockA{\textit{Dept. of Electronics and Communication Engg.} \\
+\textit{Institute Name}\\
+City, India \\
+author2@example.edu}
+\and
+\IEEEauthorblockN{Author Three}
+\IEEEauthorblockA{\textit{Dept. of Electronics and Communication Engg.} \\
+\textit{Institute Name}\\
+City, India \\
+author3@example.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Sonar payloads on autonomous underwater vehicles (AUVs) usually transmit a pulse fixed at design time, although turbidity, depth and salinity change the best band and pulse length during a mission. We present Varunetra, a software-defined sonar pulse generator that uses only the on-chip timer, DMA controller and 12-bit DAC of an STM32F407 microcontroller, with a bill of materials under INR~3{,}500 (about US\$40) excluding the transducer. TIM6 clocks the DAC at \SI{1.2537}{MSa/s} and a DMA stream feeds it from a precomputed buffer, so no CPU work is needed per sample. Three potentiometers, standing in for turbidity, depth and salinity sensors, set the sweep bandwidth (\SIrange{100}{500}{kHz}), pulse length (\SIrange{0.5}{5}{ms}) and amplitude, and a push-button selects linear frequency modulation (LFM), an exponential sweep or a 13-chip Barker phase code. We compared oscilloscope captures of the DAC output, sample by sample, with an arithmetically equivalent model of the firmware. Both frequency laws match to within \SI{1.2}{kHz} RMS, the Barker code is recovered chip for chip, and waveform correlations reach 0.985. They also reveal an amplitude-dependent loss of up to \SI{7.7}{dB} at full scale near \SI{300}{kHz}, which we attribute to slew-rate limiting in the DAC output buffer. In the model, Hamming-tapered LFM and exponential sweeps reach peak sidelobe ratios of \SI{-50}{dB} and \SI{-60}{dB}, and the exponential sweep loses \SI{0.9}{dB} of matched-filter gain at \SI{5}{m/s}, against \SI{2.8}{dB} for LFM. Acoustic tests are left for future work.
+\end{abstract}
+
+\begin{IEEEkeywords}
+active sonar, software-defined transmitter, linear frequency modulation, Barker code, pulse compression, STM32, DMA, digital-to-analog converter
+\end{IEEEkeywords}
+
+% =================================================================
+\section{Introduction}
+% =================================================================
+AUVs that survey the seabed rely on active sonar, most often side-scan sonar, to detect and map targets in water where cameras see nothing~\cite{qiao2026}. Active sonar measures range and velocity by transmitting an acoustic pulse and correlating the echo against a replica of what was sent~\cite{urick1983,lurton2010}. The choice of band involves a trade-off that conventional payloads fix at design time. Near \SI{500}{kHz}, a pulse resolves fine detail, but suspended sediment scatters it strongly~\cite{thorne2008} and absorption in sea water, which depends on temperature, salinity and depth, grows quickly with frequency~\cite{ainslie1998}. Near \SI{100}{kHz}, the pulse travels further but resolves less. The pulse shape matters as well. A long, wideband pulse gives the energy of a long pulse and the range resolution of a short one once the receiver applies a matched filter, a technique known as pulse compression~\cite{klauder1960,cook1967}. LFM is the default for its simplicity, hyperbolic frequency modulation (HFM) tolerates target motion better~\cite{kroszczynski1969,rihaczek1966}, and binary phase codes such as the Barker sequence give low, uniform sidelobes at a single carrier~\cite{barker1953,levanon2004}. Because the channel varies with depth, salinity and multipath geometry~\cite{stojanovic2009}, a transmitter that changes its pulse on demand is useful, much as cognitive radars adapt to the scene~\cite{haykin2006}.
+
+Low-cost transmitters often give up this flexibility. Fixed analog oscillators cannot sweep, and dedicated DDS integrated circuits~\cite{tierney1971,vankka2005} or FPGAs add cost, board area and a second programming model. Following the software-radio idea of moving waveform definition into software~\cite{mitola1995}, we ask: \emph{how far can the built-in timer, DMA and DAC of a mainstream microcontroller go as a sonar pulse generator, and where does it fall short?} We answer with Varunetra, a working prototype on an STM32F407. Its contributions are:
+\begin{enumerate}
+\item A transmitter in which TIM6, DMA1 and DAC1 stream a precomputed pulse with no per-sample CPU work. Three ADC inputs, standing in for environmental sensors, re-parameterise the pulse before every shot, and a push-button selects among LFM, exponential-sweep and Barker-13 modulations (Section~\ref{sec:arch}).
+\item A single-supply analog output stage: a Sallen-Key reconstruction filter on an LM318 whose negative rail comes from an ICL7660 charge pump, keeping the bill of materials under INR~3{,}500.
+\item An arithmetically equivalent software model of the firmware, validated sample by sample against oscilloscope captures of every mode (Sections~\ref{sec:setup}--\ref{sec:results}).
+\item A comparison of the three modulations as the firmware produces them, and a measured slew-rate limit of the on-chip DAC. The analysis led to two firmware revisions, both confirmed on hardware (Section~\ref{sec:discussion}).
+\end{enumerate}
+
+% =================================================================
+\section{Related Work}
+\label{sec:related}
+% =================================================================
+Pulse-agile transmitters usually synthesise samples with a DDS core: a phase accumulator addresses a sine table that drives a fast DAC~\cite{tierney1971,vankka2005}. A DDS chip produces arbitrary pulses at high rates but needs a host processor; an FPGA adds a full hardware design flow. At the other extreme, Texas Instruments described an ultrasonic chirp sonar on an MSP430FR5994 microcontroller~\cite{zhang2017ti}. A timer toggles an I/O pin to excite the transducer with a square wave, and DMA reloads the timer period from a table in FRAM so that the frequency sweeps from \SIrange{50}{100}{kHz} over \SI{2.56}{ms}. That design targets ranging in air and produces a two-level waveform, so it cannot shape the amplitude envelope or apply phase codes. Varunetra sits between these approaches (Table~\ref{tab:related}). Like the TI design, it uses only on-chip peripherals, but it streams 12-bit samples to a DAC, which allows windowed sweeps, phase codes and an amplitude setting in the \SIrange{100}{500}{kHz} band used by high-frequency underwater sonar.
+
+\begin{table}[!t]
+\centering
+\caption{Comparison of Pulse Generation Approaches}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Approach & Output & Waveforms & Band & Extra parts \\
+\midrule
+DDS IC~\cite{vankka2005} & DAC & any & MHz & DDS + host \\
+FPGA & DAC & any & MHz & FPGA + DAC \\
+MSP430~\cite{zhang2017ti} & 1-bit pin & LFM & 50--100\,kHz & none \\
+This work & 12-bit DAC & LFM/exp./Barker & 100--500\,kHz & filter \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =================================================================
+\section{Signal Models}
+\label{sec:signals}
+% =================================================================
+Let $T$ be the pulse length, $f_0$ and $f_1$ the start and stop frequencies, $B=f_1-f_0$ the swept bandwidth and $f_s$ the DAC update rate. Samples are generated at $t_n=n/f_s$, $n=0,\dots,N-1$, with $N=\lfloor T f_s\rfloor$.
+
+\subsection{Linear Frequency Modulation}
+The LFM pulse has instantaneous frequency $f(t)=f_0+kt$ with chirp rate $k=B/T$, and phase
+\begin{equation}
+\phi_{\mathrm{LFM}}(t)=2\pi\left(f_0t+\tfrac{1}{2}kt^2\right).
+\label{eq:lfm}
+\end{equation}
+Its compressed main lobe is roughly $1/B$ wide, which gives range resolution $\Delta R\approx c/(2B)$ with $c\approx\SI{1500}{m/s}$~\cite{richards2014}.
+
+\subsection{Exponential Sweep}
+The second mode sweeps the frequency exponentially, $f(t)=f_0\,r^{t/T}$ with $r=f_1/f_0$, so equal times cover equal frequency ratios. Integrating gives
+\begin{equation}
+\phi_{\mathrm{E}}(t)=\frac{2\pi f_0T}{\ln r}\left(r^{t/T}-1\right).
+\label{eq:geo}
+\end{equation}
+This is \emph{not} the HFM pulse. HFM has a period that changes linearly with time, $f(t)=f_0f_1T/(f_1T-Bt)$, which makes it Doppler invariant~\cite{kroszczynski1969,rihaczek1966}. The exponential sweep spends more of its duration at low frequency than LFM, as HFM does, but it is not invariant. Section~\ref{sec:results} quantifies the difference.
+
+\subsection{Barker-13 Binary Phase Code}
+The third mode transmits a carrier at $f_0$ whose phase flips by $\pi$ according to the 13-chip Barker sequence $\mathbf{b}=[1,1,1,1,1,-1,-1,1,1,-1,1,-1,1]$~\cite{barker1953}. Each chip occupies $N_c=\lfloor N/13\rfloor$ samples:
+\begin{equation}
+\phi_{\mathrm{B}}(t_n)=2\pi f_0t_n+\pi\,\tfrac{1-b_{\min(\lfloor n/N_c\rfloor,12)}}{2}.
+\end{equation}
+With a rectangular envelope, the peak sidelobe ratio (PSLR) of its autocorrelation is $20\log_{10}(1/13)\approx\SI{-22.3}{dB}$~\cite{levanon2004}.
+
+\subsection{Envelope and DAC Mapping}
+The two sweeps are tapered with a Hamming window $w_n=0.54-0.46\cos\!\left(2\pi n/(N-1)\right)$~\cite{harris1978}, which lowers range sidelobes and spares the band-limited analog stage and transducer abrupt switching steps~\cite{hague2019}. The Barker pulse uses a rectangular envelope with a 16-sample (\SI{12.8}{\micro\second}) raised-cosine ramp at each end (see Section~\ref{sec:discussion}). The firmware maps the enveloped carrier onto the 12-bit DAC code as
+\begin{equation}
+d_n=\left\lfloor 2047.5+2047\,A\,w_n\cos\phi(t_n)\right\rfloor,\qquad 0.1\le A\le 1,
+\label{eq:dac}
+\end{equation}
+where $A$ is the amplitude setting. The output is centred at mid-rail ($\approx\SI{1.65}{V}$) and never saturates.
+
+\subsection{Doppler Model}
+A target with radial velocity $v$ scales the echo in time, $s_e(t)=s\big((1+\eta)t\big)$ with $\eta=2v/c$. At \SI{10}{m/s}, $\eta\approx1.3\times10^{-2}$, which is not negligible across a \SI{400}{kHz} sweep, so we use this wideband model rather than a narrowband frequency shift.
+
+% =================================================================
+\section{System Architecture}
+\label{sec:arch}
+% =================================================================
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, >=Stealth,
+  blk/.style={draw, rounded corners=1pt, align=center, minimum height=6.5mm, inner sep=2pt, fill=white},
+  per/.style={blk, fill=blue!6},
+  ext/.style={blk, fill=gray!12},
+]
+\node[ext, minimum width=15mm] (pots) {3$\times$ pot.\\(PA1--PA3)};
+\node[per, right=5mm of pots, minimum width=13mm] (adc) {ADC1\\12-bit};
+\node[blk, right=5mm of adc, minimum width=20mm] (cpu) {Cortex-M4F\\param.\ map +\\pulse synthesis};
+\node[ext, right=5mm of cpu] (uart) {USART1\\log};
+\node[ext, above=3mm of cpu] (btn) {K1: mode / K0: fire (PE3 / PE4)};
+\node[blk, below=6mm of cpu, minimum width=20mm] (buf) {SRAM buffer\\\texttt{uint16\_t}[6272]};
+\node[per, at={(adc |- buf)}, minimum width=13mm] (dma) {DMA1\\S5 / Ch7};
+\node[per, at={(pots |- buf)}, minimum width=15mm] (dac) {DAC1 Ch1\\(PA4)};
+\node[ext, at={(uart |- buf)}] (gate) {PB0 gate\\PB1 beat};
+\node[ext, below=6mm of dac, minimum width=15mm] (out) {Sallen-Key\\LPF (LM318)};
+\node[per, at={(dma |- out)}, minimum width=13mm] (tim) {TIM6\\84\,MHz/67};
+\draw[->] (pots) -- (adc);
+\draw[->] (adc) -- (cpu);
+\draw[->] (btn) -- (cpu);
+\draw[->] (cpu) -- (uart);
+\draw[->] (cpu) -- node[right]{fill} (buf);
+\draw[->] (buf) -- (dma);
+\draw[->] (dma) -- (dac);
+\draw[->] (tim.north west) -- node[right, pos=0.4]{TRGO} (dac.south east);
+\draw[->] (dac) -- (out);\draw[->, dashed] (cpu.south east) -- (gate.north west);
+\end{tikzpicture}
+\caption{Transmitter architecture. Once the CPU has filled the buffer and armed the peripherals, TIM6 update events trigger the DAC and the DMA stream refills it, with no CPU instructions per sample.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Hardware Platform}
+The transmitter runs on an STM32F407VET6 (Arm Cortex-M4F, \SI{168}{MHz}, \SI{512}{KB} flash, \SI{192}{KB} RAM) on a low-cost development board~\cite{rm0090,ds8626}. Fig.~\ref{fig:arch} shows the signal path and Fig.~\ref{fig:proto} the bench prototype. An \SI{8}{MHz} crystal drives the PLL ($M{=}8$, $N{=}336$, $P{=}2$) to a \SI{168}{MHz} SYSCLK. With APB1 at \SI{42}{MHz}, the timer kernel clock is \SI{84}{MHz}. DAC1 channel~1 drives PA4 through its internal output buffer. PB0 is a gate output that is high while a pulse streams and serves as the scope trigger, and USART1 logs the ADC codes and derived parameters of every shot.
+
+\subsection{Sample Clock and DMA Streaming}
+TIM6 runs with prescaler 0 and auto-reload value 66, so it emits a TRGO update every 67 kernel cycles:
+\begin{equation}
+f_s=\frac{\SI{84}{MHz}}{66+1}=\SI{1253731}{Sa/s}.
+\end{equation}
+This is \SI{0.30}{\percent} above the \SI{1.25}{MSa/s} target and leaves 2.51 samples per cycle at \SI{500}{kHz}. All phase calculations use the actual $f_s$, so the offset causes no frequency error. DMA1 stream~5, channel~7, runs in normal (one-shot) mode and moves one half-word from SRAM to the DAC holding register on every trigger. Firing a pulse raises PB0, starts the DAC-DMA transfer for $N$ samples and starts TIM6. The transfer-complete callback stops TIM6, lowers PB0 and clears a busy flag that also blocks re-triggering during a burst. The CPU executes no instructions per sample, and the main loop keeps running while the pulse is on the air. To demonstrate this, the firmware toggles a heartbeat pin (PB1) for the whole burst and reports the toggle count over USART1.
+
+\subsection{Analog Output Stage}
+A unity-gain Sallen-Key low-pass filter with equal components, $R=\SI{2.7}{k\ohm}$ and $C=\SI{100}{pF}$, smooths the zero-order-hold staircase. Its transfer function has two coincident real poles,
+\begin{equation}
+H(s)=\frac{1}{(1+sRC)^2},\qquad f_c=\frac{1}{2\pi RC}\approx\SI{589}{kHz},
+\end{equation}
+with $Q=0.5$, so it cannot peak at the band edge. The LM318 op-amp is fast enough for the band but not rail-to-rail, so an ICL7660 charge pump derives a \SI{-5}{V} rail from the board's \SI{5}{V} supply.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{photo_prototype.jpg}
+\caption{Bench prototype: STM32F407 board (left), Sallen-Key filter on perfboard (centre) and the three potentiometers that stand in for the environmental sensors (right).}
+\label{fig:proto}
+\end{figure}
+
+\subsection{Adaptive Parameter Mapping}
+Each potentiometer stands for a physical quantity (Table~\ref{tab:map}). POT1 represents turbidity and sets the stop frequency $f_1$, with $f_0$ fixed at \SI{100}{kHz}: sediment scatters the upper band most strongly~\cite{thorne2008}, so murky water calls for a narrow, low sweep. POT2 represents depth and sets the pulse length, i.e.\ the energy on target. POT3 represents salinity and sets the amplitude, which compensates for salinity-dependent absorption~\cite{ainslie1998}. On each fire command, ADC1 reads channels~1--3 by polling and maps each 12-bit code linearly onto its range. These mappings are illustrative; a deployed system needs an adaptation policy derived from propagation models or data.
+
+\begin{table}[!t]
+\centering
+\caption{Potentiometer-to-Waveform Parameter Mapping}
+\label{tab:map}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Input & Stands for & Parameter & Range \\
+\midrule
+POT1 (PA1) & turbidity & stop freq.\ $f_1$ & \SIrange{150}{500}{kHz} \\
+POT2 (PA2) & depth & duration $T$ & \SIrange{0.5}{5}{ms} \\
+POT3 (PA3) & salinity & amplitude $A$ & 0.1--1.0 \\
+K1 (PE3) & --- & modulation & LFM $\rightarrow$ exp.\ $\rightarrow$ Barker \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Firmware Flow}
+The main loop polls two buttons: K1 advances the modulation mode and K0 fires. Pulse synthesis uses the single-precision FPU between shots, never during streaming. To shorten it, the phase is computed in cycles rather than radians, and the cosine is read from a 1024-point table in flash with linear interpolation. Each \texttt{cosf} call and its range reduction thus becomes one multiply, one table read and one multiply-add. The table error, about $1.3\times10^{-5}$ including single-precision phase rounding, is 0.03~LSB of the DAC. The ADC and DAC share the analog supply $V_{\mathrm{DDA}}$, and in bench tests firing the DAC right after the ADC conversions produced a visible dip at the start of the pulse. A \SI{2}{ms} settling delay removed it. For measurements, a compile-time bench mode replaces the potentiometer readings with a fixed list of seven presets that K0 steps through, so every capture has known parameters.
+\begin{algorithmic}[1]
+\STATE read POT1--3 $\rightarrow (f_0,f_1,T,A)$; log on USART1
+\STATE wait \SI{2}{ms} for $V_{\mathrm{DDA}}$ to settle
+\STATE $T \leftarrow \min(T, N_{\max}/f_s)$; $N \leftarrow \lfloor Tf_s\rfloor$
+\FOR{$n=0$ \TO $N-1$}
+  \STATE $\texttt{buf}[n]\leftarrow d_n$ from (\ref{eq:lfm}), (\ref{eq:geo}) or the Barker rule and (\ref{eq:dac}), cosine from the table
+\ENDFOR
+\STATE raise PB0; start DAC-DMA for $N$ samples; start TIM6
+\STATE toggle PB1 until the DMA callback stops TIM6 and lowers PB0
+\end{algorithmic}
+Clamping $T$ before the sweep rate $k=B/T$ is computed guarantees that every pulse covers its full requested band.
+
+\subsection{Resource Usage}
+The debug build (STM32 HAL) occupies \SI{31.8}{KB} of flash (\SI{6.2}{\percent}), including the \SI{4.1}{KB} cosine table, and \SI{13.0}{KB} of statically allocated RAM. Of that RAM, \SI{12.25}{KB} is the \num{6272}-entry pulse buffer, which holds \SI{5.0}{ms} at $f_s$.
+
+% =================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+% =================================================================
+We recorded the PB0 gate (CH1) and the DAC pin PA4 (CH2, AC-coupled) on a Scientech~402 digital storage oscilloscope, a rebranded Siglent SDS1000-series instrument. A Python script controls it over USB through VISA. It arms a single acquisition, waits for the board to fire, and stores the raw 8-bit samples with every channel setting. Each record has \num{20480} points at \SI{5}{MSa/s}, or \SI{2.5}{MSa/s} for \SI{5}{ms} pulses. All captures use the revised firmware in bench mode. Its seven presets are LFM over \SIrange{100}{150}{kHz} and \SIrange{100}{500}{kHz}, the exponential sweep and Barker-13, all \SI{2}{ms} at $A=1$; the wide LFM at \SI{5}{ms}; and the wide LFM at $A=0.5$ and $0.1$. They were taken at the DAC pin, before the reconstruction filter, so they show the raw zero-order-hold (ZOH) output. No power amplifier or transducer was connected.
+
+As a reference, a Python model reproduces the firmware's single-precision arithmetic, including the cosine table, the integer truncation of $N$, the Barker chip-index clamp and the float-to-\texttt{uint16} cast in (\ref{eq:dac}). Exponential-sweep codes can differ by one LSB because \texttt{expf} implementations differ. For comparison, the model's DAC codes are held for $1/f_s$, resampled at the scope rate and aligned to each capture by cross-correlation. The model also supplies the matched-filter, Doppler and quantisation metrics. Unless stated otherwise, simulations use $T=\SI{2}{ms}$, $A=1$ and $c=\SI{1500}{m/s}$.
+
+% =================================================================
+\section{Results}
+\label{sec:results}
+% =================================================================
+\subsection{Timing, Waveform and Sweep Law}
+Fig.~\ref{fig:meastime}(a) shows a full-amplitude \SIrange{100}{500}{kHz} LFM shot. The PB0 gate brackets the burst, and no samples appear outside it. The gate lasts \SI{2005.6}{\micro\second} for a \num{2507}-sample (\SI{1999.6}{\micro\second}) pulse and \SI{5005.2}{\micro\second} for the \SI{4999.5}{\micro\second} pulse, a constant \SI{6}{\micro\second} offset from the gate-handling code. The \SI{5}{ms} capture confirms the enlarged buffer: the sweep reaches \SI{489}{kHz} at \SI{97}{\percent} of the pulse, against \SI{488}{kHz} in theory.
+
+At the sample level, the measured waveform follows the model closely (Fig.~\ref{fig:meastime}(b)). Table~\ref{tab:meas} lists the normalised correlation between each capture and the modelled ZOH waveform. It also gives the RMS error of the instantaneous frequency over \SIrange{10}{90}{\percent} of the pulse, taken from the ridge of a short-time Fourier transform (256-point window, \SI{0.6}{kHz} bins). Both sweep laws are reproduced to within \SI{1.2}{kHz} RMS, close to the resolution of the analysis, so neither the cosine table nor the \SI{0.3}{\percent} rate offset causes a measurable frequency error. Demodulating the Barker capture against a \SI{100}{kHz} reference recovers the 13-chip code exactly (Fig.~\ref{fig:meastime}(c)), and two shots of the same preset correlate at 0.999 with zero lag. During a pulse, the heartbeat pin PB1 toggled at least \num{4410} times in \SI{2}{ms}, so the CPU remains free during transmission. The Barker carrier measured \SI{100.078}{kHz} (\SI{0.08}{\percent} high, including the scope's timebase error).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_meas_time.pdf}
+\caption{Measured DAC output of the revised firmware (Scientech~402, \SI{5}{MSa/s}). (a) Full \SIrange{100}{500}{kHz} LFM burst with the PB0 gate. (b) \SIrange{100}{150}{kHz} LFM at mid-pulse against the firmware model. (c) Barker-13 pulse demodulated at \SI{100}{kHz}: carrier phase relative to the first chip, against the code.}
+\label{fig:meastime}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Measured Captures Against the Firmware Model}
+\label{tab:meas}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Preset & Gate & Corr. & $V_{\mathrm{pp}}$ meas./model & $f$ error \\
+ & (\si{\micro\second}) & & (V) & (kHz RMS) \\
+\midrule
+LFM 100--150\,kHz & 2005.6 & 0.972 & 3.16 / 3.27 & 0.25 \\
+LFM 100--500\,kHz & 2005.6 & 0.813 & 2.22 / 3.30 & 0.99 \\
+Exponential & 2005.6 & 0.878 & 2.64 / 3.29 & 1.17 \\
+Barker-13 & 2005.6 & 0.985 & 3.26 / 3.30 & --- \\
+LFM wide, 5\,ms & 5005.2 & 0.783 & 2.28 / 3.30 & 0.73 \\
+LFM wide, $A=0.5$ & 2005.6 & 0.909 & 1.50 / 1.65 & --- \\
+LFM wide, $A=0.1$ & 2005.6 & 0.966 & 0.31 / 0.33 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Spectra and the DAC Slew Limit}
+Fig.~\ref{fig:measspec}(a) overlays measured and modelled spectra. For the narrow LFM, the wide LFM at $A=0.1$ and the Barker pulse, the main lobes coincide: the narrow LFM peaks at \SI{125}{kHz}, and the Barker main lobe spans \SIrange{95}{105}{kHz} at \SI{-10}{dB}. The captures also show two things the model lacks. Weak third harmonics appear (about \SI{-28}{dB} near \SI{375}{kHz} for the narrow LFM and \SI{-30}{dB} at \SI{300}{kHz} for the Barker pulse), pointing to a small nonlinearity in the analog output. The noise floor near \SI{-40}{dB} is set by the scope's 8-bit converter.
+
+Fig.~\ref{fig:measspec}(b) compares the measured envelope of the wide LFM with the ideal Hamming envelope. At $A=0.1$, the loss follows the ZOH $\mathrm{sinc}$ roll-off plus 1--\SI{2}{dB}. At $A=1$, it reaches \SI{7.7}{dB} near \SI{320}{kHz} and recovers towards the band edge, where the envelope is small again. A loss that grows with amplitude times frequency is the signature of slew-rate limiting. A full \SI{3.3}{V_{pp}} sine at \SI{300}{kHz} needs about \SI{3}{V/\micro\second}, whereas the measured envelope implies that the internal DAC output buffer delivers about \SI{1.3}{V/\micro\second}. This also explains the lower correlations of the full-scale wideband pulses in Table~\ref{tab:meas}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_meas_spec.pdf}
+\caption{(a) Measured spectra of three presets (colour) against the firmware model (dashed). (b) Measured envelope of the \SIrange{100}{500}{kHz} LFM relative to the ideal Hamming envelope, versus instantaneous frequency, for three amplitude settings.}
+\label{fig:measspec}
+\end{figure}
+
+Above the band, the unfiltered ZOH output carries an image of the sweep at $f_s-f$, i.e.\ \SIrange{754}{1154}{kHz}, about \SI{10.7}{dB} below the baseband on average in the model; the captures show the same image band near \SI{1}{MHz}. From its component values, the Sallen-Key stage is estimated to attenuate the image band by a further \SIrange{8.4}{13.7}{dB}, to \SI{-19.7}{dB} on average, and the \SI{1.25}{MHz} staircase component by \SI{14.8}{dB}. Its output was not measured.
+
+\subsection{Pulse Compression}
+Table~\ref{tab:mf} compares the autocorrelation of each pulse with its firmware envelope against the same pulse with a rectangular envelope. For the sweeps, the Hamming window widens the \SI{-3}{dB} main lobe from \SI{2.4}{\micro\second} to \SI{4.0}{\micro\second} (\SI{3}{mm} range resolution). In exchange, it lowers the PSLR from \SI{-14.4}{dB} to \SI{-50.2}{dB} for LFM and from \SI{-10.7}{dB} to \SI{-60.4}{dB} for the exponential sweep. The Barker code behaves in the opposite way. With a rectangular envelope it reaches \SI{-21.9}{dB}, close to the theoretical \SI{-22.3}{dB}, and the revised firmware's short ramps keep it there (\SI{-22.0}{dB}). The earlier build's Hamming taper attenuated the outer chips, broke the code's equal-magnitude sidelobe structure and degraded the PSLR to \SI{-5.8}{dB}.
+
+These resolution figures are electrical: a resonant transducer will narrow the \SI{133}{\percent} fractional bandwidth and widen the compressed pulse.
+
+\begin{table}[!t]
+\centering
+\caption{Simulated Pulse-Compression Metrics ($T=\SI{2}{ms}$; $^{\ast}$Earlier Build With a Hamming-Tapered Barker Pulse)}
+\label{tab:mf}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Rectangular} & \multicolumn{3}{c}{Firmware envelope} & $\Delta R$ \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Mode & $\tau_{3\mathrm{dB}}$ & PSLR & ISLR & $\tau_{3\mathrm{dB}}$ & PSLR & ISLR & \\
+ & (\si{\micro\second}) & (dB) & (dB) & (\si{\micro\second}) & (dB) & (dB) & (cm) \\
+\midrule
+LFM         & 2.39 & $-14.4$ & $-9.6$  & 3.99 & $-50.2$ & $-47.4$ & 0.30 \\
+Exponential & 2.39 & $-10.7$ & $-5.7$  & 3.99 & $-60.4$ & $-46.1$ & 0.30 \\
+Barker-13   & 90.1 & $-21.9$ & $-11.4$ & 90.1 & $-22.0$ & $-11.8$ & 6.76 \\
+Barker, old$^{\ast}$ & --- & --- & --- & 88.5 & $-5.8$ & $-2.2$ & 6.64 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Doppler Tolerance}
+Fig.~\ref{fig:doppler} plots the loss of matched-filter peak against radial velocity for a receiver that correlates against the transmitted replica. The exponential sweep loses \SI{0.9}{dB} at \SI{5}{m/s} and \SI{2.4}{dB} at \SI{10}{m/s}, against \SI{2.8}{dB} and \SI{5.4}{dB} for LFM. A true HFM pulse over the same band, simulated as a reference but not implemented in the firmware, loses less than \SI{0.1}{dB} at \SI{10}{m/s}. The exponential law thus captures only part of the HFM advantage; the linear-period law would cost nothing extra at run time. The Barker code is the most Doppler sensitive (\SI{5.0}{dB} and \SI{8.1}{dB}) because its phase is referenced to a fixed carrier.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_doppler.pdf}
+\caption{Simulated matched-filter peak loss versus radial velocity (wideband time-scaling model, $T=\SI{2}{ms}$). The dashed true-HFM curve is a reference and is not generated by the firmware.}
+\label{fig:doppler}
+\end{figure}
+
+\subsection{Amplitude Control and Quantisation}
+Amplitude is set digitally through $A$ in (\ref{eq:dac}), so lowering the level also gives up DAC resolution. For the wideband LFM, the in-band signal-to-quantisation-noise ratio falls from \SI{69.2}{dB} at $A=1$ (11.2 effective bits) to \SI{63.7}{dB} at $A=0.5$ and \SI{50.0}{dB} at $A=0.1$ (8.0 bits). The cosine table costs only \SI{0.3}{dB} at full scale relative to \texttt{cosf}. The measured amplitudes at $A=0.5$ and $0.1$ are \SI{1.50}{V} and \SI{0.31}{V} peak to peak, against \SI{1.65}{V} and \SI{0.33}{V} modelled (Table~\ref{tab:meas}). An analog attenuator or programmable-gain power stage would preserve the full code range.
+
+% =================================================================
+\section{Discussion and Limitations}
+\label{sec:discussion}
+% =================================================================
+\subsection{Firmware Revisions Prompted by the Analysis}
+The model exposed two defects in an earlier build, both now fixed and confirmed on hardware. First, POT2 requested up to \SI{5}{ms}, but the buffer held only \num{2508} samples (\SI{2.0}{ms}), and the sweep rate was computed from the requested rather than the generated length, so a \SI{5}{ms} LFM request stopped at \SI{260}{kHz}. The buffer now holds \num{6272} samples and the duration is clamped before $k$ is computed. Second, the common Hamming envelope suited the sweeps but not the phase code, as Table~\ref{tab:mf} shows. The Barker pulse now has a flat envelope with short ramps; its sidelobes are better controlled at the receiver with a mismatched filter~\cite{levanon2004}.
+
+\subsection{Analog Limits Near the Band Edge}
+At \SI{500}{kHz}, the DAC produces only 2.51 samples per cycle. The ZOH $\mathrm{sinc}$ response attenuates that frequency by \SI{2.4}{dB}, and the update rate exceeds the roughly \SI{1}{MSa/s} that the datasheet specifies for the buffered DAC output~\cite{ds8626}. The larger limit is the buffer's slew rate (Section~\ref{sec:results}); keeping $A\le0.5$ for wide sweeps, or replacing the internal buffer with a fast external one, avoids it. The filter, by estimate, adds to the tilt: its cut-off sits only \SI{90}{kHz} above the band edge, so it attenuates \SI{500}{kHz} by \SI{4.7}{dB} but \SI{100}{kHz} by only \SI{0.25}{dB}, while the nearest image at \SI{754}{kHz} falls by only \SI{8.4}{dB}. A fourth-order Butterworth filter, a higher DAC rate, or inverse-$\mathrm{sinc}$ pre-emphasis folded into the precomputed buffer would help; limiting $f_1$ to about \SI{400}{kHz} is the simplest fallback.
+
+\subsection{Scope of Validation}
+The hardware validation covers the electrical DAC output of the revised firmware for all three modes, pulse lengths up to \SI{5}{ms} and three amplitudes. The bench presets bypass the potentiometer inputs, so the path from sensor input to pulse parameters was not characterised quantitatively. The Sallen-Key stage is built (Fig.~\ref{fig:proto}), but its output was not captured, so its effect is estimated from the component values. Acoustic tests, echo reception and real-time matched filtering are future work; the pulse-compression and Doppler results come from the model, and power was not measured.
+
+% =================================================================
+\section{Conclusion}
+% =================================================================
+The timer, DMA and DAC of a general-purpose STM32F407 can act as a software-defined sonar pulse generator. Varunetra streams LFM, exponential-sweep and Barker-13 pulses at \num{1.25} MSa/s with no per-sample CPU work and changes the pulse between shots from ADC inputs. It needs \SI{31.8}{KB} of flash, \SI{13.0}{KB} of RAM and no external synthesiser, for a bill of materials under INR~3{,}500. Oscilloscope captures of all three modes match an arithmetically equivalent firmware model: both frequency laws agree within \SI{1.2}{kHz} RMS and the Barker code is exact. The captures also expose a slew-rate limit in the DAC output buffer that costs up to \SI{7.7}{dB} at full scale. In the model, the tapered sweeps reach sidelobes at or below \SI{-50}{dB}, and the exponential sweep tolerates motion better than LFM. Future work will bypass the DAC's internal buffer, add a higher-order filter, an HFM mode, a power amplifier and transducer, real sensors and an adaptation policy, and test the system in a water tank.
+
+\section*{Data Availability}
+Firmware, model, plotting scripts and the raw oscilloscope captures are available at \url{https://github.com/Dharani-Sundharam/SPECTRUM_SIX_SIH2026}.
+
+\section*{Acknowledgment}
+% TODO: acknowledge your institution, lab and mentors here.
+The authors thank the faculty and laboratory staff of their department for access to test equipment. An AI assistant (Claude, Anthropic) was used to help draft the text, write the simulation scripts and review the firmware. The authors checked all content and take full responsibility for it.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

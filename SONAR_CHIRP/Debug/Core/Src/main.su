@@ -1,5 +1,7 @@
-../Core/Src/main.c:45:13:debug_print_params	232	static
-../Core/Src/main.c:62:5:main	72	static
-../Core/Src/main.c:147:6:SystemClock_Config	88	static
-../Core/Src/main.c:182:6:HAL_DAC_ConvCpltCallbackCh1	16	static
-../Core/Src/main.c:188:6:Error_Handler	4	static,ignoring_inline_asm
+../Core/Src/main.c:65:13:debug_print_params	232	static
+../Core/Src/main.c:82:13:cycle_counter_init	4	static
+../Core/Src/main.c:89:13:debug_print_timing	176	static
+../Core/Src/main.c:101:5:main	112	static
+../Core/Src/main.c:225:6:SystemClock_Config	88	static
+../Core/Src/main.c:260:6:HAL_DAC_ConvCpltCallbackCh1	16	static
+../Core/Src/main.c:266:6:Error_Handler	4	static,ignoring_inline_asm

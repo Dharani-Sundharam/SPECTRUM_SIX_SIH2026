@@ -1,0 +1,28 @@
+fs_actual = 1253731.4 Hz  (target 1.25 MHz, error +0.299 %)
+Buffer = 6272 x uint16 = 12544 B, max on-air duration = 5.003 ms
+Samples/cycle at 500 kHz = 2.51
+ZOH droop at 500 kHz = -2.40 dB
+DMA bus load: 1.254 M half-word transfers/s
+(a) LFM, POT1 min (100-150 kHz): -10 dB occupancy 108.6-141.3 kHz, peak at 124.9 kHz
+(b) LFM, POT1 max (100-500 kHz): -10 dB occupancy 168.2-431.4 kHz, peak at 300.6 kHz
+(c) Barker-13 (Hamming build), 100 kHz: -10 dB occupancy 91.7-108.2 kHz, peak at 97.5 kHz
+ZOH: mean image band level relative to baseband = -10.7 dB
+Sallen-Key: fc = 589.5 kHz, Q = 0.5; |H| at 100 kHz -0.25 dB, 500 kHz -4.71 dB, 754 kHz -8.42 dB, fs -14.84 dB, 2fs -25.62 dB
+Sallen-Key: in-band tilt 100->500 kHz = -4.46 dB; mean image level after filter = -19.7 dB (vs -10.7 dB raw)
+
+Matched filter (T = 2.0 ms, c = 1500 m/s):
+waveform | rect: w3dB(us) PSLR ISLR | firmware window: w3dB(us) PSLR ISLR | range res (cm, firmware)
+LFM                           |    2.39  -14.4   -9.6 |    3.99  -50.2  -47.4 |  0.30
+Exponential                   |    2.39  -10.7   -5.7 |    3.99  -60.4  -46.1 |  0.30
+Barker-13                     |   90.13  -21.9  -11.4 |   90.13  -22.0  -11.8 |  6.76
+Barker-13 (old Hamming build) |     nan    nan    nan |   88.54   -5.8   -2.2 |  6.64
+Doppler loss at |v| = 5 m/s, LFM: -2.77 dB; 10 m/s: -5.43 dB
+Doppler loss at |v| = 5 m/s, Exponential: -0.87 dB; 10 m/s: -2.37 dB
+Doppler loss at |v| = 5 m/s, true HFM (ref.): -0.03 dB; 10 m/s: -0.06 dB
+Doppler loss at |v| = 5 m/s, Barker-13: -4.97 dB; 10 m/s: -8.06 dB
+
+Quantisation SNR (in-band, LFM 100-500 kHz, 2 ms):
+  amplitude 0.10: SQNR =  50.0 dB (ENOB-equiv 8.0 bit)
+  amplitude 0.25: SQNR =  57.8 dB (ENOB-equiv 9.3 bit)
+  amplitude 0.50: SQNR =  63.7 dB (ENOB-equiv 10.3 bit)
+  amplitude 1.00: SQNR =  69.2 dB (ENOB-equiv 11.2 bit)

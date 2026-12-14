@@ -1,0 +1,31 @@
+Waveform agreement, measured DAC pin vs firmware model (ZOH), gated by PB0:
+capture                            gate (us) N/fs (us)    corr  Vpp meas Vpp model
+LFM 100-150 kHz, 2 ms                 2005.6    1999.6   0.972      3.16      3.27
+LFM 100-500 kHz, 2 ms                 2005.6    1999.6   0.813      2.22      3.30
+Exponential 100-500 kHz, 2 ms         2005.6    1999.6   0.878      2.64      3.29
+Barker-13, 100 kHz, 2 ms              2005.6    1999.6   0.985      3.26      3.30
+Barker-13 (repeat)                    2005.6    1999.6   0.985      3.22      3.30
+LFM 100-500 kHz, 5 ms                 5005.2    4999.5   0.783      2.28      3.30
+LFM 100-500 kHz, 2 ms, A=0.5          2005.6    1999.6   0.909      1.50      1.65
+LFM 100-500 kHz, 2 ms, A=0.1          2005.6    1999.6   0.966      0.31      0.33
+p3_barker_2ms: carrier 100077.6 Hz -> fs_meas = 1254705 Sa/s (+776 ppm; includes scope timebase error)
+p3_barker_2ms_rep: carrier 100077.8 Hz -> fs_meas = 1254707 Sa/s (+778 ppm; includes scope timebase error)
+
+Sweep law (STFT ridge, kHz) measured vs theory:
+  p1_lfm_wide_2ms      RMS error 0.99 kHz, max 2.27 kHz (bin 0.61 kHz)
+  p2_exp_wide_2ms      RMS error 1.17 kHz, max 3.37 kHz (bin 0.61 kHz)
+  p4_lfm_wide_5ms      RMS error 0.73 kHz, max 1.73 kHz (bin 0.31 kHz)
+  p0_lfm_narrow_2ms    RMS error 0.25 kHz, max 0.49 kHz (bin 0.61 kHz)
+
+Envelope loss vs sweep frequency (measured / ideal Hamming envelope, dB):
+  f (kHz)   A=1.0   A=0.5   A=0.1   ZOH
+     160   -0.77   -0.69   -0.90  -0.23
+     200   -1.42   -1.20   -1.16  -0.37
+     240   -4.44   -1.59   -1.36  -0.53
+     280   -7.05   -2.45   -1.84  -0.72
+     320   -7.70   -3.34   -2.59  -0.95
+     360   -6.86   -3.29   -2.47  -1.21
+     400   -5.24   -3.01   -2.98  -1.51
+     440   -3.56   -3.09   -3.78  -1.84
+PB1 heartbeat inside gate: 4410 transitions over 2.01 ms
+PB1 heartbeat outside gate: 2 transitions over 2.09 ms

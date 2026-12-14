@@ -26,6 +26,11 @@ volatile uint8_t modulation_mode = 0;
 /* USER CODE END PTD */
 
 /* USER CODE BEGIN PD */
+/* 1 = bench preset mode: each K0 press fires the NEXT entry of bench_presets[]
+ *     (pots ignored), K1 jumps back to preset 0.  Gives known, repeatable
+ *     settings for the oscilloscope measurements.
+ * 0 = normal mode: pots set the pulse, K1 cycles the modulation.          */
+#define BENCH_PRESET_MODE 1
 /* USER CODE END PD */
 /* USER CODE BEGIN PFP */
 void SystemClock_Config(void);
@@ -35,6 +40,21 @@ static void debug_print_params(ChirpParams p);
 /* USER CODE END PM */
 
 /* USER CODE BEGIN PV */
+#if BENCH_PRESET_MODE
+typedef struct { uint8_t mode; float f0, f1, duration, amplitude; } BenchPreset;
+/* mode: 0 = LFM, 1 = exponential sweep, 2 = Barker-13 (f1 unused) */
+static const BenchPreset bench_presets[] = {
+    {0, 100e3f, 150e3f, 2.0e-3f, 1.0f},   /* 0: LFM narrow, 2 ms            */
+    {0, 100e3f, 500e3f, 2.0e-3f, 1.0f},   /* 1: LFM wide, 2 ms              */
+    {1, 100e3f, 500e3f, 2.0e-3f, 1.0f},   /* 2: exponential wide, 2 ms      */
+    {2, 100e3f, 100e3f, 2.0e-3f, 1.0f},   /* 3: Barker-13, 100 kHz, 2 ms    */
+    {0, 100e3f, 500e3f, 5.0e-3f, 1.0f},   /* 4: LFM wide, 5 ms (full buffer)*/
+    {0, 100e3f, 500e3f, 2.0e-3f, 0.5f},   /* 5: LFM wide, 2 ms, A = 0.5     */
+    {0, 100e3f, 500e3f, 2.0e-3f, 0.1f},   /* 6: LFM wide, 2 ms, A = 0.1     */
+};
+#define N_PRESETS (sizeof(bench_presets) / sizeof(bench_presets[0]))
+static uint32_t preset_idx = 0;
+#endif
 /* USER CODE END PV */
 
 /* USER CODE BEGIN PFP */
@@ -57,6 +77,25 @@ static void debug_print_params(ChirpParams p)
 
     HAL_UART_Transmit(&huart1, (uint8_t *)buf, len, 100);
 }
+
+/* DWT cycle counter: used to measure pulse-synthesis time (bench item). */
+static void cycle_counter_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0U;
+    DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+static void debug_print_timing(uint32_t synth_cycles, uint32_t n_samples, uint32_t heartbeat_toggles)
+{
+    char buf[128];
+    unsigned long synth_us = (unsigned long)(synth_cycles / (SystemCoreClock / 1000000U));
+    int len = snprintf(buf, sizeof(buf),
+        "  synth=%luus (%lu cycles)  N=%lu samples  heartbeat_toggles_during_burst=%lu\r\n",
+        synth_us, (unsigned long)synth_cycles, (unsigned long)n_samples,
+        (unsigned long)heartbeat_toggles);
+    HAL_UART_Transmit(&huart1, (uint8_t *)buf, len, 100);
+}
 /* USER CODE END 0 */
 
 int main(void)
@@ -75,8 +114,19 @@ int main(void)
   MX_USART1_UART_Init();
 
   /* USER CODE BEGIN 2 */
+  /* K1 mode button (PE3): MX_GPIO_Init() only configures K0 (PE4), which left
+   * PE3 floating so the mode changed by itself.  Give it the same pull-up.   */
+  {
+      GPIO_InitTypeDef k1 = {0};
+      k1.Pin  = GPIO_PIN_3;
+      k1.Mode = GPIO_MODE_INPUT;
+      k1.Pull = GPIO_PULLUP;
+      HAL_GPIO_Init(GPIOE, &k1);
+  }
+
   sensors_init(&hadc1);
   chirp_debug_gpio_init();
+  cycle_counter_init();
 
   chirp_gen_compute(chirp_buffer, CHIRP_BUFFER_LEN, CHIRP_F0_HZ, CHIRP_F1_HZ, FS_ACTUAL_HZ);
 
@@ -99,10 +149,14 @@ int main(void)
         HAL_Delay(50); /* Debounce */
         if (HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_3) == GPIO_PIN_RESET)
         {
+#if BENCH_PRESET_MODE
+            preset_idx = 0;                       /* K1 = back to preset 0 */
+#else
             modulation_mode++;
             if (modulation_mode > 2) {
                 modulation_mode = 0;
             }
+#endif
             /* Wait for button release */
             while (HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_3) == GPIO_PIN_RESET) {}
         }
@@ -114,12 +168,22 @@ int main(void)
         while (HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_4) == GPIO_PIN_RESET) {}
 
         ChirpParams p = sensors_read();
+#if BENCH_PRESET_MODE
+        {
+            const BenchPreset *bp = &bench_presets[preset_idx];
+            modulation_mode = bp->mode;
+            p.f0 = bp->f0;  p.f1 = bp->f1;
+            p.duration = bp->duration;  p.amplitude = bp->amplitude;
+            preset_idx = (preset_idx + 1U) % N_PRESETS;
+        }
+#endif
         debug_print_params(p);
 
         /* Let the shared ADC/DAC analog rail settle */
         HAL_Delay(2);
 
         uint32_t len = 0;
+        const uint32_t t_start = DWT->CYCCNT;
 
         switch(modulation_mode) {
             case 0:
@@ -133,12 +197,26 @@ int main(void)
                 break;
         }
 
+        const uint32_t synth_cycles = DWT->CYCCNT - t_start;
+
         HAL_StatusTypeDef ret = chirp_fire_var(&hdac, &htim6, len);
 
         if (ret != HAL_OK && ret != HAL_BUSY)
         {
             Error_Handler();
         }
+
+        /* CPU-free proof: the DMA streams the burst while the core keeps
+         * toggling PB1 here.  Probe PB1 together with the PB0 gate.        */
+        uint32_t toggles = 0U;
+        while (chirp_is_active())
+        {
+            HAL_GPIO_TogglePin(CHIRP_HEARTBEAT_GPIO_PORT, CHIRP_HEARTBEAT_GPIO_PIN);
+            toggles++;
+        }
+        HAL_GPIO_WritePin(CHIRP_HEARTBEAT_GPIO_PORT, CHIRP_HEARTBEAT_GPIO_PIN, GPIO_PIN_RESET);
+
+        debug_print_timing(synth_cycles, len, toggles);
     }
   }
   /* USER CODE END 3 */

@@ -1,0 +1,27 @@
+{
+  "name": "hb_pb1_100us",
+  "time": "2026-12-14 23:09:53",
+  "idn": "*IDN   ,SDS107X,NDS10PA4150734,5.01.02.32",
+  "fs_Sa_s": 5000000.0,
+  "points": 20480,
+  "settings": {
+    "SARA?": "SARA 5.000MSa",
+    "TDIV?": "TDIV 1.00E-04S",
+    "TRDL?": "TRDL 1.640000ms",
+    "C1:VDIV?": "C1:VDIV 1.00E+00V",
+    "C1:OFST?": "C1:OFST 0.00E+00V",
+    "C2:VDIV?": "C2:VDIV 1.00E+00V",
+    "C2:OFST?": "C2:OFST 0.00E+00V",
+    "C1:CPL?": "C1:CPL D1M",
+    "C2:CPL?": "C2:CPL D1M",
+    "C1:ATTN?": "C1:ATTN 1",
+    "C2:ATTN?": "C2:ATTN 1",
+    "TRSE?": "TRSE EDGE,SR,C1,HT,TI,HV,100NS",
+    "C1:TRLV?": "C1:TRLV 1.48E+00V",
+    "TRMD?": "TRMD STOP",
+    "SANU? C1": "SANU 9000",
+    "SANU? C2": "SANU 9000"
+  },
+  "uart": [],
+  "note": "t=0 at PB0 rising edge (from data); volts = code*VDIV/25 - OFST"
+}

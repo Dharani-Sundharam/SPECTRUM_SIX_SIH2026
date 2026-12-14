@@ -76,10 +76,15 @@ extern "C" {
 #define CHIRP_F1_HZ             500000.0f   /* 500 kHz end */
 #define CHIRP_DURATION_S        0.002f      /* 2 milliseconds */
 
-/** Buffer length: N = fs × T  (samples for one full chirp pulse).
- *  Computed at compile time from integer arithmetic; the floating-point
- *  product is 2507.46 → round up to 2508 to cover the full 2 ms.        */
-#define CHIRP_BUFFER_LEN        2508U
+/** Buffer length: must hold the LONGEST pulse POT2 can request.
+ *  POT2 maps to 0.5 - 5.0 ms;  5 ms x 1 253 731 Sa/s = 6268.7 samples
+ *  -> 6272 (rounded up to a multiple of 16), i.e. 5.003 ms, 12.25 KB SRAM.
+ *  (The earlier 2508-sample / 2 ms buffer silently truncated long pulses.) */
+#define CHIRP_BUFFER_LEN        6272U
+
+/** Raised-cosine ramp length (samples) at each end of a Barker-13 pulse.
+ *  16 samples = 12.8 us, about 1.3 cycles of the 100 kHz carrier.        */
+#define BARKER_RAMP_SAMPLES     16U
 /* =========================================================================
  * DAC output range — 12-bit right-aligned, avoiding rail saturation.
  * Full range: 0–4095.  Active window: 100–4000 (≈ 5 % headroom each side).
@@ -97,6 +102,12 @@ extern "C" {
 
 #define CHIRP_DEBUG_GPIO_PORT   GPIOB
 #define CHIRP_DEBUG_GPIO_PIN    GPIO_PIN_0
+
+/** CPU-free proof pin: the main loop toggles PB1 as fast as it can WHILE the
+ *  DMA streams a burst.  A square wave on PB1 inside the PB0 gate shows the
+ *  core keeps running during transmission.  (Check PB1 is free on your board.) */
+#define CHIRP_HEARTBEAT_GPIO_PORT   GPIOB
+#define CHIRP_HEARTBEAT_GPIO_PIN    GPIO_PIN_1
 
 /* =========================================================================
  * External chirp buffer — allocated in chirp_gen.c, referenced in main.c
